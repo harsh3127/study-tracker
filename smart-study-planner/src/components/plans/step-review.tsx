@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatMinutes } from '@/lib/utils/duration';
 import { summarizeForUI } from '@/lib/scheduling/explain';
@@ -25,9 +25,14 @@ export function StepReview({
       <div className="space-y-4">
         <div className="rounded-lg border border-destructive/50 bg-destructive/5 p-4 flex gap-3">
           <AlertTriangle className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-medium">Cannot schedule this plan</p>
-            <p className="text-sm text-muted-foreground">{result.reason}</p>
+          <div className="space-y-1.5">
+            <p className="font-medium text-destructive">Scheduling Conflict</p>
+            <p className="text-sm text-foreground">{result.reason}</p>
+            {result.conflict && (
+              <div className="text-xs rounded bg-destructive/10 px-2.5 py-1.5 text-destructive font-medium inline-block">
+                Affected Date: {result.conflict.date} · Required: {result.conflict.requiredMinutes} min · Daily Limit: {result.conflict.availableMinutes} min
+              </div>
+            )}
             {result.hint && (
               <p className="text-sm text-muted-foreground">💡 {result.hint}</p>
             )}
@@ -41,23 +46,26 @@ export function StepReview({
   }
 
   const summary = result.summary;
+  const totalRevisionMinutes = result.days.reduce((sum, d) => sum + d.revisionMinutes, 0);
+  const totalLearningMinutes = result.days.reduce((sum, d) => sum + d.learningMinutes, 0);
+  const dailyCapacity = result.days[0]?.capacityMinutes ?? 0;
 
   return (
     <div className="space-y-5">
       <div>
         <h2 className="text-lg font-semibold">Review your schedule</h2>
         <p className="text-sm text-muted-foreground">
-          Check that everything looks right. Nothing is saved until you click &quot;Add to My Plans&quot;.
+          Fixed revisions are locked to their exact due dates. New-topic learning adapts automatically around them.
         </p>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <Stat label="Daily Available" value={formatMinutes(dailyCapacity)} />
+        <Stat label="Fixed Revision Load" value={formatMinutes(totalRevisionMinutes)} />
+        <Stat label="New Learning Load" value={formatMinutes(totalLearningMinutes)} />
+        <Stat label="Planned Days" value={summary.plannedDays} />
         <Stat label="Topics" value={summary.topicCount} />
-        <Stat label="Sessions" value={summary.totalSessions} />
-        <Stat label="Total time" value={`${summary.totalHours}h`} />
-        <Stat label="Days" value={summary.plannedDays} />
-        <Stat label="Learning" value={summary.learningSessions} />
-        <Stat label="Revisions" value={summary.revisionSessions} />
+        <Stat label="Total Sessions" value={summary.totalSessions} />
         <Stat label="Avg / day" value={formatMinutes(summary.avgDailyMinutes)} />
         <Stat label="Max / day" value={formatMinutes(summary.maxDailyMinutes)} />
       </div>
@@ -73,10 +81,35 @@ export function StepReview({
         <div className="rounded-lg border border-warning/50 bg-warning/10 p-3 space-y-1">
           <div className="flex items-center gap-2 font-medium text-sm">
             <AlertTriangle className="h-4 w-4" />
-            Warnings
+            Schedule Notices
           </div>
           <ul className="text-sm text-muted-foreground list-disc pl-5 space-y-0.5">
             {result.warnings.map((w, i) => <li key={i}>{w}</li>)}
+          </ul>
+        </div>
+      )}
+
+      {/* Separate Optional Recommendations Summary */}
+      {result.recommendations.length > 0 && (
+        <div className="rounded-lg border border-dashed border-primary/40 bg-primary/5 p-3.5 space-y-2">
+          <div className="flex items-center gap-2 font-medium text-sm text-primary">
+            <Sparkles className="h-4 w-4" />
+            Optional Recommendations ({result.recommendations.length})
+          </div>
+          <p className="text-xs text-muted-foreground">
+            These suggestions use leftover daily capacity when a full new-topic session cannot fit. They are optional and not counted in your allocated study minutes.
+          </p>
+          <ul className="text-xs space-y-1 pt-1">
+            {result.recommendations.map((rec, idx) => (
+              <li key={idx} className="flex items-baseline justify-between gap-2 text-foreground">
+                <span>
+                  <strong>{rec.date} ({rec.weekday}):</strong> {rec.message}
+                </span>
+                <span className="text-muted-foreground shrink-0">
+                  {formatMinutes(rec.availableMinutes)} free
+                </span>
+              </li>
+            ))}
           </ul>
         </div>
       )}

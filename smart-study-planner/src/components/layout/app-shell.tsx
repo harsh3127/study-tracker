@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   LayoutDashboard, PlusSquare, ListChecks, CheckSquare,
-  BarChart3, User, LogOut, Menu, X,
+  BarChart3, User, LogOut, Menu, X, CalendarCheck2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 import { createClient } from '@/lib/supabase/client';
@@ -22,6 +22,26 @@ const nav = [
 
 // Only show these 5 in mobile bottom nav (Profile goes in header)
 const mobileNav = nav.filter((item) => item.href !== '/profile');
+
+function BrandLogo({ size = 'md' }: { size?: 'sm' | 'md' }) {
+  const isSm = size === 'sm';
+  return (
+    <div className="flex items-center gap-2.5">
+      <div
+        className={cn(
+          'flex items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm',
+          isSm ? 'h-7 w-7' : 'h-8 w-8',
+        )}
+      >
+        <CalendarCheck2 className={isSm ? 'h-4 w-4' : 'h-5 w-5'} />
+      </div>
+      <span className={cn('font-bold tracking-tight', isSm ? 'text-base' : 'text-lg')}>
+        <span className="text-foreground">Study</span>
+        <span className="text-primary">Baazi</span>
+      </span>
+    </div>
+  );
+}
 
 export function AppShell({
   children, userEmail, userName,
@@ -49,10 +69,9 @@ export function AppShell({
       {/* ===== Desktop sidebar ===== */}
       <aside className="hidden lg:flex fixed inset-y-0 left-0 z-30 w-64 flex-col border-r bg-card">
         <div className="p-6 border-b">
-          <div className="flex items-center gap-2">
-            <div className="h-8 w-8 rounded-lg bg-primary" />
-            <span className="font-semibold">Study Planner</span>
-          </div>
+          <Link href="/dashboard">
+            <BrandLogo size="md" />
+          </Link>
         </div>
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
@@ -86,9 +105,8 @@ export function AppShell({
 
       {/* ===== Mobile top header ===== */}
       <header className="lg:hidden sticky top-0 z-40 flex items-center justify-between border-b bg-card px-4 py-3">
-        <Link href="/dashboard" className="flex items-center gap-2">
-          <div className="h-7 w-7 rounded-lg bg-primary" />
-          <span className="font-semibold text-sm">Study Planner</span>
+        <Link href="/dashboard">
+          <BrandLogo size="sm" />
         </Link>
         <div className="flex items-center gap-1">
           <Link

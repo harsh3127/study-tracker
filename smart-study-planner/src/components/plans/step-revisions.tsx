@@ -113,8 +113,8 @@ export function StepRevisions({
               </select>
               <Input
                 type="number"
-                min={iv.kind === 'hours' ? 1 : 1}
-                step={iv.kind === 'hours' ? 1 : 1}
+                min={1}
+                step={1}
                 className="h-8 w-24"
                 value={
                   iv.kind === 'days'
@@ -154,7 +154,7 @@ export function StepRevisions({
       <div className="space-y-2">
         <Label>Weekly off-days</Label>
         <p className="text-xs text-muted-foreground">
-          No sessions will be scheduled on these days.
+          New-topic learning will not be scheduled on these days, while fixed due revisions still occur to protect retention.
         </p>
         <div className="flex flex-wrap gap-2">
           {WEEKDAYS.map(d => {

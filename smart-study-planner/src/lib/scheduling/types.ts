@@ -66,10 +66,22 @@ export type GeneratedSession = {
   estimatedMinutes: number;
   /** localId of the learning session this revision was anchored to. */
   anchorLocalId: string | null;
-  /** True when this task was pushed from its natural due date. */
+  /** Always false for fixed revisions; retained for backward compatibility. */
   pushed: boolean;
-  /** Days pushed from natural due date (0 if not pushed). */
+  /** Always 0 for fixed revisions; retained for backward compatibility. */
   daysPushed: number;
+  /** True when a fixed revision falls on a configured weekly off-day. */
+  isOffDayRevision?: boolean;
+};
+
+export type OptionalRecommendation = {
+  date: string;
+  weekday: string;
+  availableMinutes: number;
+  nextTopicId: string;
+  nextTopicName: string;
+  nextTopicRequiredMinutes: number;
+  message: string;
 };
 
 export type DayLoad = {
@@ -82,6 +94,8 @@ export type DayLoad = {
   learningMinutes: number;
   revisionMinutes: number;
   sessionCount: number;
+  isOffDay: boolean;
+  recommendation: OptionalRecommendation | null;
 };
 
 export type EngineSummary = {
@@ -99,12 +113,14 @@ export type EngineSummary = {
   minDailyMinutes: number;
   overloadedDays: { date: string; minutes: number; overBy: number }[];
   pushedSessions: number;
+  offDayRevisionSessions: number;
 };
 
 export type EngineSuccess = {
   ok: true;
   sessions: GeneratedSession[];
   days: DayLoad[];
+  recommendations: OptionalRecommendation[];
   summary: EngineSummary;
   assumptions: string[];
   warnings: string[];
@@ -114,6 +130,11 @@ export type EngineFailure = {
   ok: false;
   reason: string;
   hint?: string;
+  conflict?: {
+    date: string;
+    requiredMinutes: number;
+    availableMinutes: number;
+  };
 };
 
 export type EngineResult = EngineSuccess | EngineFailure;

@@ -120,8 +120,7 @@ export function StepBasics({
       <div className="rounded-md bg-muted/50 p-4 text-sm space-y-1">
         <p className="font-medium">Why these inputs matter</p>
         <p className="text-muted-foreground">
-          The scheduler will fit tasks into this budget. If your topics and revisions
-          don&apos;t fit, the plan will extend to later days — never drop work.
+          Your daily time is a strict upper limit. Fixed revisions always stay on their exact due dates, while new-topic learning automatically adjusts into remaining capacity.
         </p>
       </div>
     </div>
