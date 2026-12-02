@@ -1,11 +1,12 @@
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useMemo, useState, useOptimistic, useTransition, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   Check, CalendarDays, Clock, Filter,
   ExternalLink, AlertTriangle, CircleCheckBig,
+  Smile, Frown,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -46,6 +47,8 @@ type PlanRow = {
   daily_available_minutes: number;
 };
 
+type OptimisticAction = { id: string; status: 'completed' | 'pending' };
+
 const FILTERS = [
   { id: 'all', label: 'All' },
   { id: 'pending', label: 'Pending' },
@@ -64,14 +67,21 @@ export function TodayView({
   const router = useRouter();
   const [filter, setFilter] = useState<string>('all');
   const [planFilter, setPlanFilter] = useState<string>('all');
-  const [pending, startTransition] = useTransition();
+  const [isPending, startTransition] = useTransition();
+
+  // ⚡ Optimistic state — flips instantly, reverts on error.
+  const [optimisticSessions, applyOptimistic] = useOptimistic(
+    sessions,
+    (current: TaskRow[], action: OptimisticAction) =>
+      current.map(s => (s.id === action.id ? { ...s, status: action.status } : s)),
+  );
 
   const isToday = (s: TaskRow) => s.scheduled_date === today;
   const isOverdue = (s: TaskRow) =>
     s.status !== 'completed' && s.scheduled_date < today;
 
-  const todayTasks = useMemo(() => sessions.filter(isToday), [sessions, today]);
-  const overdueTasks = useMemo(() => sessions.filter(isOverdue), [sessions, today]);
+  const todayTasks = useMemo(() => optimisticSessions.filter(isToday), [optimisticSessions, today]);
+  const overdueTasks = useMemo(() => optimisticSessions.filter(isOverdue), [optimisticSessions, today]);
 
   const todaysTotal = todayTasks.reduce((a, s) => a + s.estimated_minutes, 0);
   const todaysCompleted = todayTasks
@@ -89,35 +99,49 @@ export function TodayView({
     return true;
   }
 
-  async function toggleComplete(s: TaskRow) {
-    const supabase = createClient();
-    const done = s.status === 'completed';
+  // ⚡ Instant UI flip + background sync.
+  const toggleComplete = useCallback(
+    async (s: TaskRow) => {
+      const done = s.status === 'completed';
+      const newStatus: 'completed' | 'pending' = done ? 'pending' : 'completed';
 
-    // Cast to any on the write calls to bypass `never` inference.
-    const { error } = await (supabase as any)
-      .from('study_sessions')
-      .update({
-        status: done ? 'pending' : 'completed',
-        completed_at: done ? null : new Date().toISOString(),
-      })
-      .eq('id', s.id);
+      // Fire and forget — no await, UI flips immediately.
+      startTransition(async () => {
+        applyOptimistic({ id: s.id, status: newStatus });
 
-    if (error) return toast.error(error.message);
+        const supabase = createClient();
+        const { error } = await (supabase as any)
+          .from('study_sessions')
+          .update({
+            status: newStatus,
+            completed_at: done ? null : new Date().toISOString(),
+          })
+          .eq('id', s.id);
 
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      await (supabase as any).from('study_session_logs').insert({
-        session_id: s.id,
-        user_id: user.id,
-        action: done ? 'uncompleted' : 'completed',
-        before: { status: s.status },
-        after: { status: done ? 'pending' : 'completed' },
+        if (error) {
+          toast.error(error.message);
+          // The next server render will correct the state automatically.
+          router.refresh();
+          return;
+        }
+
+        const { data: { user } } = await supabase.auth.getUser();
+        if (user) {
+          await (supabase as any).from('study_session_logs').insert({
+            session_id: s.id,
+            user_id: user.id,
+            action: done ? 'uncompleted' : 'completed',
+            before: { status: s.status },
+            after: { status: newStatus },
+          });
+        }
+
+        // Refresh server data in background so other pages stay in sync.
+        router.refresh();
       });
-    }
-
-    toast.success(done ? 'Marked pending' : 'Marked complete');
-    startTransition(() => router.refresh());
-  }
+    },
+    [applyOptimistic, router],
+  );
 
   if (sessions.length === 0) {
     return (
@@ -144,8 +168,8 @@ export function TodayView({
     <div className="space-y-5">
       <Header today={today} />
 
-      {/* Summary stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {/* Summary stats — 2 cols on mobile, 4 on desktop */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
         <Stat label="Total" value={todayTasks.length} hint="tasks today" />
         <Stat label="Done" value={todaysCompletedCount} hint="completed" tone="success" />
         <Stat label="Pending" value={todaysPendingCount} hint="remaining" />
@@ -164,7 +188,7 @@ export function TodayView({
         </div>
       )}
 
-      {/* Filters */}
+      {/* Filters — bigger tap targets on mobile */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
         <Filter className="h-4 w-4 text-muted-foreground shrink-0" />
         {FILTERS.map(f => (
@@ -172,7 +196,7 @@ export function TodayView({
             key={f.id}
             onClick={() => setFilter(f.id)}
             className={cn(
-              'shrink-0 px-3 py-1 text-xs rounded-full border transition-colors',
+              'shrink-0 px-3 py-1.5 text-xs rounded-full border transition-colors min-h-[32px]',
               filter === f.id
                 ? 'bg-primary text-primary-foreground border-primary'
                 : 'bg-background hover:bg-accent',
@@ -188,7 +212,7 @@ export function TodayView({
           <select
             value={planFilter}
             onChange={e => setPlanFilter(e.target.value)}
-            className="shrink-0 h-7 rounded-md border border-input bg-background px-2 text-xs"
+            className="shrink-0 h-8 rounded-md border border-input bg-background px-2 text-xs min-h-[32px]"
           >
             <option value="all">All plans</option>
             {plans.map(p => (
@@ -209,13 +233,13 @@ export function TodayView({
           }
         >
           {filteredOverdue.map(s => (
-            <TaskRow
+            <TaskRowItem
               key={s.id}
               s={s}
               timezone={timezone}
               overdue
               onToggle={() => toggleComplete(s)}
-              disabled={pending}
+              disabled={false}
             />
           ))}
         </Section>
@@ -236,12 +260,12 @@ export function TodayView({
           </p>
         ) : (
           filteredToday.map(s => (
-            <TaskRow
+            <TaskRowItem
               key={s.id}
               s={s}
               timezone={timezone}
               onToggle={() => toggleComplete(s)}
-              disabled={pending}
+              disabled={false}
             />
           ))
         )}
@@ -249,6 +273,8 @@ export function TodayView({
     </div>
   );
 }
+
+// ─── Sub-components ─────────────────────────────────────────────────────────
 
 function Header({ today }: { today: string }) {
   return (
@@ -289,7 +315,7 @@ function Section({ title, children }: { title: React.ReactNode; children: React.
   );
 }
 
-function TaskRow({
+function TaskRowItem({
   s, timezone, overdue, onToggle, disabled,
 }: {
   s: TaskRow;
@@ -299,13 +325,20 @@ function TaskRow({
   disabled?: boolean;
 }) {
   const done = s.status === 'completed';
+
   return (
-    <div className="flex items-center gap-3 px-3 py-2.5">
+    <div
+      className={cn(
+        'flex items-start gap-3 px-3 py-3 sm:items-center sm:py-2.5 transition-colors',
+        done && 'bg-success/[0.03]',
+      )}
+    >
+      {/* Checkbox — 24px on mobile, 20px on desktop */}
       <button
         onClick={onToggle}
         disabled={disabled}
         className={cn(
-          'shrink-0 h-5 w-5 rounded border flex items-center justify-center transition-colors',
+          'shrink-0 mt-0.5 sm:mt-0 h-6 w-6 sm:h-5 sm:w-5 rounded border-2 flex items-center justify-center transition-all active:scale-90',
           done
             ? 'bg-success border-success text-white'
             : overdue
@@ -314,7 +347,7 @@ function TaskRow({
         )}
         aria-label={done ? 'Mark incomplete' : 'Mark complete'}
       >
-        {done && <Check className="h-3.5 w-3.5" />}
+        {done && <Check className="h-4 w-4 sm:h-3.5 sm:w-3.5" />}
       </button>
 
       <div className="flex-1 min-w-0">
@@ -329,27 +362,51 @@ function TaskRow({
           >
             {s.kind === 'learning' ? 'Learn' : s.revision_label}
           </span>
-          <span className={cn('text-sm font-medium truncate', done && 'line-through text-muted-foreground')}>
+
+          {/* Smile/Frown mood indicator */}
+          <span
+            className={cn(
+              'shrink-0 inline-flex items-center justify-center',
+              done ? 'text-success' : 'text-muted-foreground/60',
+            )}
+            aria-hidden="true"
+          >
+            {done ? (
+              <Smile className="h-4 w-4" />
+            ) : (
+              <Frown className="h-4 w-4" />
+            )}
+          </span>
+
+          <span
+            className={cn(
+              'text-sm font-medium truncate',
+              done && 'line-through text-muted-foreground',
+            )}
+          >
             {s.study_plan_topics.name}
           </span>
+
           <Link
             href={`/plans/${s.plan_id}`}
-            className="text-[11px] text-muted-foreground hover:text-foreground inline-flex items-center gap-0.5"
+            className="text-[11px] text-muted-foreground hover:text-foreground inline-flex items-center gap-0.5 truncate max-w-[100px] sm:max-w-none"
           >
             {s.study_plans.name}
-            <ExternalLink className="h-2.5 w-2.5" />
+            <ExternalLink className="h-2.5 w-2.5 shrink-0" />
           </Link>
         </div>
-        <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
-          <Clock className="h-3 w-3" />
-          {formatMinutes(s.estimated_minutes)}
+
+        <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-1 sm:mt-0.5 flex-wrap">
+          <Clock className="h-3 w-3 shrink-0" />
+          <span>{formatMinutes(s.estimated_minutes)}</span>
           {s.due_at && (
             <>
               <span>·</span>
               <span>
                 Due {new Date(s.due_at).toLocaleTimeString('en-US', {
                   timeZone: s.study_plans.timezone,
-                  hour: 'numeric', minute: '2-digit',
+                  hour: 'numeric',
+                  minute: '2-digit',
                 })}
               </span>
             </>

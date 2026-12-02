@@ -1,8 +1,11 @@
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useMemo, useState, useOptimistic, useTransition, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { Check, Circle, ChevronRight, ChevronDown } from 'lucide-react';
+import {
+  Check, Circle, ChevronRight, ChevronDown,
+  Smile, Frown,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils/cn';
 import { formatMinutes } from '@/lib/utils/duration';
@@ -12,7 +15,6 @@ import { Progress } from '@/components/ui/progress';
 import { createClient } from '@/lib/supabase/client';
 
 // ── Explicit row shapes ────────────────────────────────────────────────────
-// Prevents Supabase inference from collapsing writes to `never`.
 type Plan = {
   id: string;
   user_id: string;
@@ -74,6 +76,8 @@ type Session = {
   updated_at: string;
 };
 
+type OptimisticAction = { id: string; status: 'completed' | 'pending' };
+
 export function TopicTrackerTab({
   plan, topics, sessions,
 }: {
@@ -83,16 +87,22 @@ export function TopicTrackerTab({
 }) {
   const router = useRouter();
   const [openTopic, setOpenTopic] = useState<string | null>(topics[0]?.id ?? null);
-  const [pending, startTransition] = useTransition();
+  const [isPending, startTransition] = useTransition();
+
+  // ⚡ Optimistic state — flips instantly.
+  const [optimisticSessions, applyOptimistic] = useOptimistic(
+    sessions,
+    (current: Session[], action: OptimisticAction) =>
+      current.map(s => (s.id === action.id ? { ...s, status: action.status } : s)),
+  );
 
   const byTopic = useMemo(() => {
     const map = new Map<string, Session[]>();
-    for (const s of sessions) {
+    for (const s of optimisticSessions) {
       const arr = map.get(s.topic_id) ?? [];
       arr.push(s);
       map.set(s.topic_id, arr);
     }
-    // sort within topic: learning first, then revisions by index
     for (const arr of map.values()) {
       arr.sort((a, b) => {
         if (a.kind !== b.kind) return a.kind === 'learning' ? -1 : 1;
@@ -100,34 +110,46 @@ export function TopicTrackerTab({
       });
     }
     return map;
-  }, [sessions]);
+  }, [optimisticSessions]);
 
-  async function toggleComplete(s: Session) {
-    const supabase = createClient();
-    const isDone = s.status === 'completed';
+  // ⚡ Instant flip + background sync.
+  const toggleComplete = useCallback(
+    (s: Session) => {
+      const done = s.status === 'completed';
+      const newStatus: 'completed' | 'pending' = done ? 'pending' : 'completed';
 
-    // Cast to any only on the write calls.
-    const { error } = await (supabase as any)
-      .from('study_sessions')
-      .update({
-        status: isDone ? 'pending' : 'completed',
-        completed_at: isDone ? null : new Date().toISOString(),
-      })
-      .eq('id', s.id);
+      startTransition(async () => {
+        applyOptimistic({ id: s.id, status: newStatus });
 
-    if (error) return toast.error(error.message);
+        const supabase = createClient();
 
-    await (supabase as any).from('study_session_logs').insert({
-      session_id: s.id,
-      user_id: s.user_id,
-      action: isDone ? 'uncompleted' : 'completed',
-      before: { status: s.status },
-      after: { status: isDone ? 'pending' : 'completed' },
-    });
+        const { error } = await (supabase as any)
+          .from('study_sessions')
+          .update({
+            status: newStatus,
+            completed_at: done ? null : new Date().toISOString(),
+          })
+          .eq('id', s.id);
 
-    toast.success(isDone ? 'Marked pending' : 'Marked complete');
-    startTransition(() => router.refresh());
-  }
+        if (error) {
+          toast.error(error.message);
+          router.refresh();
+          return;
+        }
+
+        await (supabase as any).from('study_session_logs').insert({
+          session_id: s.id,
+          user_id: s.user_id,
+          action: done ? 'uncompleted' : 'completed',
+          before: { status: s.status },
+          after: { status: newStatus },
+        });
+
+        router.refresh();
+      });
+    },
+    [applyOptimistic, router],
+  );
 
   return (
     <div className="space-y-2">
@@ -142,9 +164,13 @@ export function TopicTrackerTab({
           <div key={t.id} className="rounded-lg border bg-card overflow-hidden">
             <button
               onClick={() => setOpenTopic(open ? null : t.id)}
-              className="w-full flex items-center gap-3 px-4 py-3 hover:bg-accent/50 text-left transition-colors"
+              className="w-full flex items-center gap-3 px-3 sm:px-4 py-3 hover:bg-accent/50 text-left transition-colors"
             >
-              {open ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}
+              {open ? (
+                <ChevronDown className="h-4 w-4 shrink-0" />
+              ) : (
+                <ChevronRight className="h-4 w-4 shrink-0" />
+              )}
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-medium truncate">{t.name}</span>
@@ -169,22 +195,31 @@ export function TopicTrackerTab({
             </button>
 
             {open && (
-              <div className="border-t px-4 py-3 space-y-1.5">
+              <div className="border-t px-3 sm:px-4 py-3 space-y-1.5">
                 {list.length === 0 && (
                   <p className="text-sm text-muted-foreground py-2">
                     No sessions scheduled for this topic.
                   </p>
                 )}
+
                 {list.map(s => {
                   const eff = effectiveStatus(s.status, s.scheduled_date, plan.timezone);
                   const isDone = s.status === 'completed';
+
                   return (
-                    <div key={s.id} className="flex items-center gap-3 py-1">
+                    <div
+                      key={s.id}
+                      className={cn(
+                        'flex items-start gap-2.5 sm:gap-3 py-1.5 sm:py-1 transition-colors rounded-md',
+                        isDone && 'bg-success/[0.03]',
+                      )}
+                    >
+                      {/* Checkbox — 24px mobile, 20px desktop */}
                       <button
                         onClick={() => toggleComplete(s)}
-                        disabled={pending}
+                        disabled={isPending}
                         className={cn(
-                          'shrink-0 h-5 w-5 rounded-full border flex items-center justify-center transition-colors',
+                          'shrink-0 mt-0.5 sm:mt-0 h-6 w-6 sm:h-5 sm:w-5 rounded-full border-2 flex items-center justify-center transition-all active:scale-90',
                           isDone
                             ? 'bg-success border-success text-white'
                             : eff === 'overdue'
@@ -193,11 +228,17 @@ export function TopicTrackerTab({
                         )}
                         aria-label={isDone ? 'Mark incomplete' : 'Mark complete'}
                       >
-                        {isDone ? <Check className="h-3 w-3" /> : <Circle className="h-2 w-2" />}
+                        {isDone ? (
+                          <Check className="h-4 w-4 sm:h-3 sm:w-3" />
+                        ) : (
+                          <Circle className="h-2 w-2" />
+                        )}
                       </button>
+
+                      {/* Label */}
                       <span
                         className={cn(
-                          'text-[10px] uppercase font-semibold tracking-wide px-1.5 py-0.5 rounded shrink-0 w-16 text-center',
+                          'text-[10px] uppercase font-semibold tracking-wide px-1.5 py-0.5 rounded shrink-0 w-14 sm:w-16 text-center mt-0.5',
                           s.kind === 'learning'
                             ? 'bg-primary/10 text-primary'
                             : 'bg-secondary text-secondary-foreground',
@@ -205,23 +246,57 @@ export function TopicTrackerTab({
                       >
                         {s.revision_label}
                       </span>
+
+                      {/* Mood icon */}
+                      <span
+                        className={cn(
+                          'shrink-0 inline-flex items-center justify-center mt-0.5',
+                          isDone ? 'text-success' : 'text-muted-foreground/60',
+                        )}
+                        aria-hidden="true"
+                      >
+                        {isDone ? (
+                          <Smile className="h-4 w-4" />
+                        ) : (
+                          <Frown className="h-4 w-4" />
+                        )}
+                      </span>
+
+                      {/* Content */}
                       <div className="flex-1 min-w-0">
-                        <div className={cn('text-sm', isDone && 'line-through text-muted-foreground')}>
-                          {weekdayLong(s.scheduled_date)}, {prettyDate(s.scheduled_date)}
+                        <div
+                          className={cn(
+                            'text-sm truncate',
+                            isDone && 'line-through text-muted-foreground',
+                          )}
+                        >
+                          {weekdayLong(s.scheduled_date)},{' '}
+                          {prettyDate(s.scheduled_date)}
                         </div>
                         {s.due_at && (
                           <div className="text-[11px] text-muted-foreground">
-                            Due {new Date(s.due_at).toLocaleString('en-US', {
+                            Due{' '}
+                            {new Date(s.due_at).toLocaleString('en-US', {
                               timeZone: plan.timezone,
-                              hour: 'numeric', minute: '2-digit',
+                              hour: 'numeric',
+                              minute: '2-digit',
                             })}
                           </div>
                         )}
                       </div>
-                      <span className="text-xs text-muted-foreground tabular-nums shrink-0">
+
+                      {/* Duration — hide on small mobile to save space */}
+                      <span className="hidden sm:inline text-xs text-muted-foreground tabular-nums shrink-0">
                         {formatMinutes(s.estimated_minutes)}
                       </span>
-                      <span className={cn('text-[10px] px-1.5 py-0.5 rounded-full shrink-0', SESSION_STATUS_STYLE[eff])}>
+
+                      {/* Status pill — compact on mobile */}
+                      <span
+                        className={cn(
+                          'text-[10px] px-1.5 py-0.5 rounded-full shrink-0',
+                          SESSION_STATUS_STYLE[eff],
+                        )}
+                      >
                         {eff}
                       </span>
                     </div>
