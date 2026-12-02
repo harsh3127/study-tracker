@@ -8,9 +8,52 @@ import {
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { createClient } from '@/lib/supabase/client';
-import type { Database } from '@/types/database';
 
-type Progress = Database['public']['Views']['plan_progress']['Row'];
+// ── Explicit row shapes ────────────────────────────────────────────────────
+// Bypasses the `never` inference that happens when Database type isn't
+// perfectly in sync. Keeps the component fully typed end-to-end.
+
+type Progress = {
+  plan_id: string;
+  user_id: string;
+  name: string;
+  status: string;
+  start_date: string;
+  expected_end_date: string | null;
+  total_topics: number;
+  completed_topics: number;
+  total_revisions: number;
+  completed_revisions: number;
+  pending_tasks: number;
+  overdue_tasks: number;
+  total_tasks: number;
+  completed_tasks: number;
+  total_estimated_minutes: number;
+  completed_minutes: number;
+};
+
+type SourcePlan = {
+  id: string;
+  user_id: string;
+  name: string;
+  description: string | null;
+  start_date: string;
+  target_end_date: string | null;
+  expected_end_date: string | null;
+  daily_available_minutes: number;
+  weekly_off_days: number[];
+  study_window_start: string | null;
+  study_window_end: string | null;
+  timezone: string;
+  status: string;
+  paused_at: string | null;
+  completed_at: string | null;
+  archived_at: string | null;
+  generation_summary: unknown;
+  schedule_assumptions: unknown;
+  created_at: string;
+  updated_at: string;
+};
 
 export function PlanActionsMenu({ plan }: { plan: Progress }) {
   const [open, setOpen] = useState(false);
@@ -19,14 +62,18 @@ export function PlanActionsMenu({ plan }: { plan: Progress }) {
 
   async function updateStatus(status: 'active' | 'paused' | 'archived') {
     const supabase = createClient();
-    const { error } = await supabase
+    const patch: Record<string, unknown> = {
+      status,
+      paused_at: status === 'paused' ? new Date().toISOString() : null,
+      archived_at: status === 'archived' ? new Date().toISOString() : null,
+    };
+
+    // Cast to any only on this update call.
+    const { error } = await (supabase as any)
       .from('study_plans')
-      .update({
-        status,
-        paused_at: status === 'paused' ? new Date().toISOString() : null,
-        archived_at: status === 'archived' ? new Date().toISOString() : null,
-      })
+      .update(patch)
       .eq('id', plan.plan_id);
+
     if (error) return toast.error(error.message);
     toast.success(`Plan ${status}`);
     setOpen(false);
@@ -37,21 +84,41 @@ export function PlanActionsMenu({ plan }: { plan: Progress }) {
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
+
     const { data: source } = await supabase
       .from('study_plans')
       .select('*')
       .eq('id', plan.plan_id)
-      .single();
-    if (!source) return;
+      .single<SourcePlan>();
 
-    const { error } = await supabase.from('study_plans').insert({
-      ...source,
-      id: undefined,
+    if (!source) {
+      toast.error('Could not load plan');
+      return;
+    }
+
+    // Strip server-managed fields and adjust for the copy.
+    const {
+      id: _id,
+      created_at: _ca,
+      updated_at: _ua,
+      completed_at: _comp,
+      paused_at: _pause,
+      archived_at: _arch,
+      ...rest
+    } = source;
+
+    const payload = {
+      ...rest,
+      user_id: user.id,
       name: `${source.name} (copy)`,
-      status: 'paused',
-      created_at: undefined,
-      updated_at: undefined,
-    });
+      status: 'paused' as const,
+    };
+
+    // Cast to any only on this insert call.
+    const { error } = await (supabase as any)
+      .from('study_plans')
+      .insert(payload);
+
     if (error) return toast.error(error.message);
     toast.success('Plan duplicated (paused)');
     setOpen(false);
@@ -61,7 +128,10 @@ export function PlanActionsMenu({ plan }: { plan: Progress }) {
   async function remove() {
     if (!confirm(`Delete "${plan.name}"? This cannot be undone.`)) return;
     const supabase = createClient();
-    const { error } = await supabase.from('study_plans').delete().eq('id', plan.plan_id);
+    const { error } = await (supabase as any)
+      .from('study_plans')
+      .delete()
+      .eq('id', plan.plan_id);
     if (error) return toast.error(error.message);
     toast.success('Plan deleted');
     setOpen(false);

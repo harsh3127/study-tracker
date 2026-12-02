@@ -3,6 +3,8 @@ import { AnalyticsView } from '@/components/analytics/analytics-view';
 
 export const dynamic = 'force-dynamic';
 
+type ProfileRow = { timezone: string | null };
+
 export default async function AnalyticsPage() {
   const supabase = await createSupabaseServerClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -12,7 +14,7 @@ export default async function AnalyticsPage() {
     .from('profiles')
     .select('timezone')
     .eq('id', user.id)
-    .single();
+    .single<ProfileRow>();
 
   const tz = profile?.timezone ?? 'Asia/Kolkata';
   const today = new Intl.DateTimeFormat('en-CA', {

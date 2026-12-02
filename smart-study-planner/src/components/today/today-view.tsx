@@ -1,9 +1,10 @@
 'use client';
 
 import { useMemo, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
-  Check, CalendarDays, Clock, ListChecks, Filter,
+  Check, CalendarDays, Clock, Filter,
   ExternalLink, AlertTriangle, CircleCheckBig,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -28,11 +29,22 @@ type TaskRow = {
   status: 'pending' | 'completed' | 'skipped' | 'overdue';
   completed_at: string | null;
   actual_minutes: number | null;
-  study_plans: { id: string; name: string; timezone: string; status: string; daily_available_minutes: number };
+  study_plans: {
+    id: string;
+    name: string;
+    timezone: string;
+    status: string;
+    daily_available_minutes: number;
+  };
   study_plan_topics: { id: string; name: string };
 };
 
-type PlanRow = { id: string; name: string; timezone: string; daily_available_minutes: number };
+type PlanRow = {
+  id: string;
+  name: string;
+  timezone: string;
+  daily_available_minutes: number;
+};
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -49,6 +61,7 @@ export function TodayView({
   sessions: TaskRow[];
   plans: PlanRow[];
 }) {
+  const router = useRouter();
   const [filter, setFilter] = useState<string>('all');
   const [planFilter, setPlanFilter] = useState<string>('all');
   const [pending, startTransition] = useTransition();
@@ -79,23 +92,31 @@ export function TodayView({
   async function toggleComplete(s: TaskRow) {
     const supabase = createClient();
     const done = s.status === 'completed';
-    const { error } = await supabase
+
+    // Cast to any on the write calls to bypass `never` inference.
+    const { error } = await (supabase as any)
       .from('study_sessions')
       .update({
         status: done ? 'pending' : 'completed',
         completed_at: done ? null : new Date().toISOString(),
       })
       .eq('id', s.id);
+
     if (error) return toast.error(error.message);
-    await supabase.from('study_session_logs').insert({
-      session_id: s.id,
-      user_id: (await supabase.auth.getUser()).data.user!.id,
-      action: done ? 'uncompleted' : 'completed',
-      before: { status: s.status },
-      after: { status: done ? 'pending' : 'completed' },
-    });
-    startTransition(() => {});
+
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      await (supabase as any).from('study_session_logs').insert({
+        session_id: s.id,
+        user_id: user.id,
+        action: done ? 'uncompleted' : 'completed',
+        before: { status: s.status },
+        after: { status: done ? 'pending' : 'completed' },
+      });
+    }
+
     toast.success(done ? 'Marked pending' : 'Marked complete');
+    startTransition(() => router.refresh());
   }
 
   if (sessions.length === 0) {

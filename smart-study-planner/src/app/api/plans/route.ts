@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { generateSchedule } from '@/lib/scheduling/engine';
-import { labelIntervals } from '@/lib/scheduling/intervals';
 
 type Incoming = {
   plan: {
@@ -89,7 +88,11 @@ export async function POST(request: Request) {
   }
 
   // ── Call the atomic RPC ───────────────────────────────────────────────────
-  const { data, error } = await supabase.rpc('create_plan_with_sessions', {
+  // Cast `supabase` to `any` just for this call. This bypasses the missing
+  // `create_plan_with_sessions` entry in the Database type without weakening
+  // the rest of the codebase. Remove the cast once you regenerate
+  // src/types/database.ts with `supabase gen types typescript`.
+  const rpcPayload = {
     p_plan: {
       ...body.plan,
       target_end_date: null,
@@ -97,7 +100,12 @@ export async function POST(request: Request) {
     p_topics: body.topics,
     p_intervals: body.intervals,
     p_sessions: body.sessions,
-  });
+  };
+
+  const { data, error } = await (supabase as any).rpc(
+    'create_plan_with_sessions',
+    rpcPayload,
+  );
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });

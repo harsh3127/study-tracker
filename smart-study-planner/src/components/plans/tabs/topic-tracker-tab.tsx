@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import { Check, Circle, ChevronRight, ChevronDown } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils/cn';
@@ -9,11 +10,69 @@ import { prettyDate, weekdayLong } from '@/lib/utils/date';
 import { SESSION_STATUS_STYLE, effectiveStatus } from '@/lib/utils/status';
 import { Progress } from '@/components/ui/progress';
 import { createClient } from '@/lib/supabase/client';
-import type { Database } from '@/types/database';
 
-type Plan = Database['public']['Tables']['study_plans']['Row'];
-type Topic = Database['public']['Tables']['study_plan_topics']['Row'];
-type Session = Database['public']['Tables']['study_sessions']['Row'];
+// ── Explicit row shapes ────────────────────────────────────────────────────
+// Prevents Supabase inference from collapsing writes to `never`.
+type Plan = {
+  id: string;
+  user_id: string;
+  name: string;
+  description: string | null;
+  start_date: string;
+  target_end_date: string | null;
+  expected_end_date: string | null;
+  daily_available_minutes: number;
+  weekly_off_days: number[];
+  study_window_start: string | null;
+  study_window_end: string | null;
+  timezone: string;
+  status: string;
+  paused_at: string | null;
+  completed_at: string | null;
+  archived_at: string | null;
+  generation_summary: unknown;
+  schedule_assumptions: unknown;
+  created_at: string;
+  updated_at: string;
+};
+
+type Topic = {
+  id: string;
+  plan_id: string;
+  user_id: string;
+  name: string;
+  position: number;
+  priority: 'high' | 'medium' | 'low' | string;
+  difficulty: string;
+  learning_minutes: number;
+  revision_minutes: number;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type Session = {
+  id: string;
+  plan_id: string;
+  topic_id: string;
+  user_id: string;
+  kind: 'learning' | 'revision';
+  revision_index: number | null;
+  revision_label: string | null;
+  scheduled_date: string;
+  scheduled_start: string | null;
+  due_at: string | null;
+  estimated_minutes: number;
+  status: 'pending' | 'completed' | 'skipped' | 'overdue';
+  completed_at: string | null;
+  actual_minutes: number | null;
+  anchor_session_id: string | null;
+  original_scheduled_date: string | null;
+  reschedule_reason: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
 
 export function TopicTrackerTab({
   plan, topics, sessions,
@@ -22,6 +81,7 @@ export function TopicTrackerTab({
   topics: Topic[];
   sessions: Session[];
 }) {
+  const router = useRouter();
   const [openTopic, setOpenTopic] = useState<string | null>(topics[0]?.id ?? null);
   const [pending, startTransition] = useTransition();
 
@@ -45,16 +105,28 @@ export function TopicTrackerTab({
   async function toggleComplete(s: Session) {
     const supabase = createClient();
     const isDone = s.status === 'completed';
-    const { error } = await supabase
+
+    // Cast to any only on the write calls.
+    const { error } = await (supabase as any)
       .from('study_sessions')
       .update({
         status: isDone ? 'pending' : 'completed',
         completed_at: isDone ? null : new Date().toISOString(),
       })
       .eq('id', s.id);
+
     if (error) return toast.error(error.message);
-    startTransition(() => {});
+
+    await (supabase as any).from('study_session_logs').insert({
+      session_id: s.id,
+      user_id: s.user_id,
+      action: isDone ? 'uncompleted' : 'completed',
+      before: { status: s.status },
+      after: { status: isDone ? 'pending' : 'completed' },
+    });
+
     toast.success(isDone ? 'Marked pending' : 'Marked complete');
+    startTransition(() => router.refresh());
   }
 
   return (
@@ -98,6 +170,11 @@ export function TopicTrackerTab({
 
             {open && (
               <div className="border-t px-4 py-3 space-y-1.5">
+                {list.length === 0 && (
+                  <p className="text-sm text-muted-foreground py-2">
+                    No sessions scheduled for this topic.
+                  </p>
+                )}
                 {list.map(s => {
                   const eff = effectiveStatus(s.status, s.scheduled_date, plan.timezone);
                   const isDone = s.status === 'completed';

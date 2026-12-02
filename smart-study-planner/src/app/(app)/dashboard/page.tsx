@@ -3,6 +3,65 @@ import { DashboardView } from '@/components/dashboard/dashboard-view';
 
 export const dynamic = 'force-dynamic';
 
+// Explicit row shapes — prevents Supabase inference from collapsing to `never`
+// when the Database type is incomplete or out of sync.
+type ProfileRow = { full_name: string | null; timezone: string | null };
+
+type TodayTaskRow = {
+  id: string;
+  kind: 'learning' | 'revision';
+  revision_label: string | null;
+  scheduled_date: string;
+  estimated_minutes: number;
+  status: string;
+  plan_id: string;
+  topic_id: string;
+  study_plans: { name: string; status: string; timezone: string };
+  study_plan_topics: { name: string };
+};
+
+type UpcomingRow = {
+  scheduled_date: string;
+  estimated_minutes: number;
+  status: string;
+  plan_id: string;
+};
+
+type ActivityRow = {
+  id: number;
+  action: string;
+  created_at: string;
+  session_id: string;
+  study_sessions: {
+    scheduled_date: string;
+    revision_label: string | null;
+    topic_id: string;
+    kind: string;
+    plan_id: string;
+    study_plan_topics: { name: string } | null;
+    study_plans: { name: string } | null;
+  } | null;
+};
+
+type PlanProgressRow = {
+  plan_id: string;
+  user_id: string;
+  name: string;
+  status: string;
+  start_date: string;
+  expected_end_date: string | null;
+  total_topics: number;
+  completed_topics: number;
+  total_revisions: number;
+  completed_revisions: number;
+  pending_tasks: number;
+  overdue_tasks: number;
+  total_tasks: number;
+  completed_tasks: number;
+  total_estimated_minutes: number;
+  completed_minutes: number;
+};
+
 export default async function DashboardPage() {
   const supabase = await createSupabaseServerClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -12,7 +71,7 @@ export default async function DashboardPage() {
     .from('profiles')
     .select('full_name, timezone')
     .eq('id', user.id)
-    .single();
+    .single<ProfileRow>();
 
   const tz = profile?.timezone ?? 'Asia/Kolkata';
   const today = new Intl.DateTimeFormat('en-CA', {
@@ -24,7 +83,8 @@ export default async function DashboardPage() {
     .from('plan_progress')
     .select('*')
     .eq('status', 'active')
-    .order('plan_id', { ascending: false });
+    .order('plan_id', { ascending: false })
+    .returns<PlanProgressRow[]>();
 
   // Today's tasks across all active plans
   const { data: todayTasks } = await supabase
@@ -38,7 +98,8 @@ export default async function DashboardPage() {
     .eq('study_plans.status', 'active')
     .eq('scheduled_date', today)
     .order('kind', { ascending: false })
-    .order('revision_index', { ascending: true });
+    .order('revision_index', { ascending: true })
+    .returns<TodayTaskRow[]>();
 
   // Upcoming 7 days (excluding today) for the mini calendar strip
   const in7Days = new Date();
@@ -51,7 +112,8 @@ export default async function DashboardPage() {
     .eq('study_plans.status', 'active')
     .gt('scheduled_date', today)
     .lte('scheduled_date', sevenDaysIso)
-    .order('scheduled_date');
+    .order('scheduled_date')
+    .returns<UpcomingRow[]>();
 
   // Recent activity from logs
   const { data: activity } = await supabase
@@ -66,7 +128,8 @@ export default async function DashboardPage() {
     .eq('user_id', user.id)
     .in('action', ['completed', 'uncompleted', 'rescheduled'])
     .order('created_at', { ascending: false })
-    .limit(8);
+    .limit(8)
+    .returns<ActivityRow[]>();
 
   return (
     <DashboardView
@@ -74,9 +137,9 @@ export default async function DashboardPage() {
       today={today}
       timezone={tz}
       plans={plans ?? []}
-      todayTasks={(todayTasks as any) ?? []}
+      todayTasks={todayTasks ?? []}
       upcoming={upcoming ?? []}
-      activity={(activity as any) ?? []}
+      activity={activity ?? []}
     />
   );
 }

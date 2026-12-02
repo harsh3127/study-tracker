@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
@@ -14,10 +14,35 @@ import { cn } from '@/lib/utils/cn';
 import { createClient } from '@/lib/supabase/client';
 import { useTheme } from '@/components/layout/theme-provider';
 import { WEEKDAYS } from '@/components/plans/wizard-types';
-import type { Database } from '@/types/database';
 
-type Profile = Database['public']['Tables']['profiles']['Row'];
-type Prefs = Database['public']['Tables']['user_study_preferences']['Row'];
+// ── Explicit row types ─────────────────────────────────────────────────────
+// Bypasses Supabase's `never` inference when Database type isn't in sync.
+type Profile = {
+  id: string;
+  full_name: string | null;
+  avatar_url: string | null;
+  timezone: string;
+  preferred_study_days: number[];
+  preferred_window_start: string | null;
+  preferred_window_end: string | null;
+  theme: string;
+  onboarded_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type Prefs = {
+  user_id: string;
+  default_daily_minutes: number;
+  default_learning_minutes: number;
+  default_revision_minutes: number;
+  default_intervals: string[];
+  default_off_days: number[];
+  reminders_enabled: boolean;
+  reminder_lead_minutes: number;
+  created_at: string;
+  updated_at: string;
+};
 
 const TIMEZONES = [
   'Asia/Kolkata', 'Asia/Dubai', 'Asia/Singapore', 'Asia/Tokyo',
@@ -84,19 +109,22 @@ export function ProfileView({
 }
 
 function AccountSection({ email, profile }: { email: string; profile: Profile }) {
+  const router = useRouter();
   const [fullName, setFullName] = useState(profile.full_name ?? '');
   const [saving, setSaving] = useState(false);
 
   async function save() {
     setSaving(true);
     const supabase = createClient();
-    const { error } = await supabase
+    // Cast to any only on the write call.
+    const { error } = await (supabase as any)
       .from('profiles')
       .update({ full_name: fullName.trim() })
       .eq('id', profile.id);
     setSaving(false);
     if (error) return toast.error(error.message);
     toast.success('Name updated');
+    router.refresh();
   }
 
   return (
@@ -123,6 +151,7 @@ function AccountSection({ email, profile }: { email: string; profile: Profile })
 }
 
 function StudySection({ prefs, profile }: { prefs: Prefs; profile: Profile }) {
+  const router = useRouter();
   const [daily, setDaily] = useState(prefs.default_daily_minutes);
   const [learning, setLearning] = useState(prefs.default_learning_minutes);
   const [revision, setRevision] = useState(prefs.default_revision_minutes);
@@ -139,19 +168,21 @@ function StudySection({ prefs, profile }: { prefs: Prefs; profile: Profile }) {
   async function save() {
     setSaving(true);
     const supabase = createClient();
+    // Cast to any on both writes.
     const [prefsRes, profileRes] = await Promise.all([
-      supabase.from('user_study_preferences').update({
+      (supabase as any).from('user_study_preferences').update({
         default_daily_minutes: daily,
         default_learning_minutes: learning,
         default_revision_minutes: revision,
         default_off_days: offDays,
       }).eq('user_id', prefs.user_id),
-      supabase.from('profiles').update({ timezone }).eq('id', profile.id),
+      (supabase as any).from('profiles').update({ timezone }).eq('id', profile.id),
     ]);
     setSaving(false);
     if (prefsRes.error) return toast.error(prefsRes.error.message);
     if (profileRes.error) return toast.error(profileRes.error.message);
     toast.success('Study defaults updated');
+    router.refresh();
   }
 
   return (
@@ -207,6 +238,7 @@ function StudySection({ prefs, profile }: { prefs: Prefs; profile: Profile }) {
 }
 
 function AppearanceSection({ profile }: { profile: Profile }) {
+  const router = useRouter();
   const { theme, setTheme } = useTheme();
   const [saving, setSaving] = useState(false);
 
@@ -214,13 +246,15 @@ function AppearanceSection({ profile }: { profile: Profile }) {
     setTheme(next);
     setSaving(true);
     const supabase = createClient();
-    const { error } = await supabase
+    // Cast to any on the write call.
+    const { error } = await (supabase as any)
       .from('profiles')
       .update({ theme: next })
       .eq('id', profile.id);
     setSaving(false);
     if (error) return toast.error(error.message);
     toast.success(`Theme: ${next}`);
+    router.refresh();
   }
 
   const options = [
@@ -254,6 +288,7 @@ function AppearanceSection({ profile }: { profile: Profile }) {
 }
 
 function RemindersSection({ prefs }: { prefs: Prefs }) {
+  const router = useRouter();
   const [enabled, setEnabled] = useState(prefs.reminders_enabled);
   const [lead, setLead] = useState(prefs.reminder_lead_minutes);
   const [saving, setSaving] = useState(false);
@@ -261,7 +296,8 @@ function RemindersSection({ prefs }: { prefs: Prefs }) {
   async function save() {
     setSaving(true);
     const supabase = createClient();
-    const { error } = await supabase
+    // Cast to any on the write call.
+    const { error } = await (supabase as any)
       .from('user_study_preferences')
       .update({
         reminders_enabled: enabled,
@@ -271,6 +307,7 @@ function RemindersSection({ prefs }: { prefs: Prefs }) {
     setSaving(false);
     if (error) return toast.error(error.message);
     toast.success('Reminder settings saved');
+    router.refresh();
   }
 
   async function requestPermission() {
