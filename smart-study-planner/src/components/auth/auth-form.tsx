@@ -1,4 +1,3 @@
-
 'use client';
 
 import { useMemo, useState, type FormEvent } from 'react';
@@ -8,6 +7,7 @@ import { createClient } from '@/lib/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { cn } from '@/lib/utils/cn';
 
 type Mode = 'login' | 'signup' | 'reset';
 
@@ -27,7 +27,7 @@ function EyeIcon({ visible }: { visible: boolean }) {
 
 function BrandIcon() {
   return (
-    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white text-blue-700 shadow-lg shadow-blue-950/10">
+    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white text-primary shadow-lg shadow-black/10 dark:bg-card dark:text-primary">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-6 w-6">
         <path d="M3 5.5A2.5 2.5 0 015.5 3H12v17H5.5A2.5 2.5 0 013 17.5v-12z" strokeLinejoin="round" />
         <path d="M21 5.5A2.5 2.5 0 0018.5 3H12v17h6.5a2.5 2.5 0 002.5-2.5v-12z" strokeLinejoin="round" />
@@ -87,14 +87,12 @@ export function AuthForm({ mode }: { mode: Mode }) {
 
   const passwordStrength = useMemo(() => {
     if (!password) return 0;
-
     let score = 0;
     if (password.length >= 8) score++;
     if (/[A-Z]/.test(password)) score++;
     if (/[a-z]/.test(password)) score++;
     if (/[0-9]/.test(password)) score++;
     if (/[^A-Za-z0-9]/.test(password)) score++;
-
     return score;
   }, [password]);
 
@@ -120,12 +118,10 @@ export function AuthForm({ mode }: { mode: Mode }) {
         setError('Please enter your full name.');
         return;
       }
-
       if (password.length < 6) {
         setError('Password must contain at least 6 characters.');
         return;
       }
-
       if (password !== confirmPassword) {
         setError('Passwords do not match.');
         return;
@@ -144,8 +140,11 @@ export function AuthForm({ mode }: { mode: Mode }) {
 
         if (error) throw error;
 
-        router.push(redirectTo);
-        router.refresh();
+        // Navigate to the destination. No router.refresh() here — the (app)
+        // layout will re-render server-side with the new auth cookie on
+        // navigation, so there's no flicker of the auth form during the
+        // transition.
+        router.replace(redirectTo);
       } else if (mode === 'signup') {
         const { error } = await supabase.auth.signUp({
           email: normalizedEmail,
@@ -161,6 +160,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
         setMessage('Account created! Please check your email to verify your account.');
         setPassword('');
         setConfirmPassword('');
+        setBusy(false);
       } else {
         const { error } = await supabase.auth.resetPasswordForEmail(
           normalizedEmail,
@@ -172,12 +172,14 @@ export function AuthForm({ mode }: { mode: Mode }) {
         if (error) throw error;
 
         setMessage('Password reset link sent. Please check your inbox.');
+        setBusy(false);
       }
     } catch (err) {
       setError(getFriendlyError(err));
-    } finally {
       setBusy(false);
     }
+    // Note: for login we don't call setBusy(false) — we're navigating away
+    // and want the button to stay in its loading state until unmount.
   }
 
   const title =
@@ -195,20 +197,22 @@ export function AuthForm({ mode }: { mode: Mode }) {
         : 'Enter your email and we will send you a reset link.';
 
   return (
-    <main className="min-h-screen bg-slate-50 lg:grid lg:grid-cols-2">
+    <main className="min-h-screen bg-muted/30 lg:grid lg:grid-cols-2">
       {/* Left branding panel */}
-      <section className="relative hidden min-h-screen overflow-hidden bg-gradient-to-br from-[#123B83] via-[#174EA6] to-[#101B49] px-12 py-10 text-white lg:flex lg:flex-col lg:justify-between xl:px-16 xl:py-12">
-        <div className="absolute -right-28 -top-28 h-[30rem] w-[30rem] rounded-full bg-sky-300/20 blur-3xl" />
-        <div className="absolute -bottom-40 -left-28 h-[28rem] w-[28rem] rounded-full bg-indigo-300/20 blur-3xl" />
+      <section className="relative hidden min-h-screen overflow-hidden bg-gradient-to-br from-primary via-primary to-primary/80 px-12 py-10 text-primary-foreground lg:flex lg:flex-col lg:justify-between xl:px-16 xl:py-12">
+        <div className="absolute -right-28 -top-28 h-[30rem] w-[30rem] rounded-full bg-primary-foreground/10 blur-3xl" />
+        <div className="absolute -bottom-40 -left-28 h-[28rem] w-[28rem] rounded-full bg-primary-foreground/10 blur-3xl" />
 
         <div className="relative z-10 flex items-center gap-3">
           <BrandIcon />
-          <span className="text-2xl font-extrabold tracking-tight">Study<span className="text-sky-300">Baazi</span></span>
+          <span className="text-2xl font-extrabold tracking-tight">
+            Study<span className="text-primary-foreground/70">Baazi</span>
+          </span>
         </div>
 
         <div className="relative z-10 mx-auto w-full max-w-xl">
-          <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm text-blue-100 backdrop-blur-sm">
-            <span className="h-2 w-2 rounded-full bg-green-400" />
+          <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-primary-foreground/20 bg-primary-foreground/10 px-4 py-2 text-sm backdrop-blur-sm">
+            <span className="h-2 w-2 rounded-full bg-success" />
             YOUR PREPARATION. YOUR PACE. YOUR SUCCESS.
           </div>
 
@@ -217,10 +221,10 @@ export function AuthForm({ mode }: { mode: Mode }) {
             <br />
             Stay consistent.
             <br />
-            <span className="text-blue-300">Achieve more.</span>
+            <span className="text-primary-foreground/80">Achieve more.</span>
           </h2>
 
-          <p className="mt-6 max-w-md text-base leading-7 text-blue-100/80 xl:text-lg">
+          <p className="mt-6 max-w-md text-base leading-7 text-primary-foreground/80 xl:text-lg">
             Plan your study sessions, stay consistent with revisions, and turn
             your daily effort into measurable progress.
           </p>
@@ -231,8 +235,8 @@ export function AuthForm({ mode }: { mode: Mode }) {
               'Stay on track with revision schedules',
               'Monitor your learning progress',
             ].map((item) => (
-              <div key={item} className="flex items-center gap-3 text-sm text-blue-50">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15">
+              <div key={item} className="flex items-center gap-3 text-sm">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary-foreground/20">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="h-3.5 w-3.5">
                     <path d="m5 12 4 4L19 6" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
@@ -243,26 +247,30 @@ export function AuthForm({ mode }: { mode: Mode }) {
           </div>
         </div>
 
-        <p className="relative z-10 border-t border-white/15 pt-5 text-xs tracking-wide text-blue-100/60">
+        <p className="relative z-10 border-t border-primary-foreground/15 pt-5 text-xs tracking-wide text-primary-foreground/60">
           Build better habits. Make every study session count.
         </p>
       </section>
 
       {/* Right authentication panel */}
-      <section className="flex min-h-screen items-center justify-center bg-slate-50 px-5 py-8 sm:px-8 lg:px-10 xl:px-16">
-        <div className="w-full max-w-md rounded-3xl bg-white p-0 sm:p-2 lg:max-w-lg lg:border lg:border-slate-200/80 lg:p-10 lg:shadow-[0_24px_80px_-32px_rgba(15,23,42,0.22)]">
+      <section className="flex min-h-screen items-center justify-center bg-muted/30 px-5 py-8 sm:px-8 lg:px-10 xl:px-16">
+        <div className="w-full max-w-md rounded-3xl bg-card p-0 sm:p-2 lg:max-w-lg lg:border lg:border-border/80 lg:p-10 lg:shadow-[0_24px_80px_-32px_rgba(15,23,42,0.22)]">
           {/* Mobile branding */}
           <div className="mb-8 flex items-center justify-center gap-3 lg:hidden">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-700 text-white shadow-md shadow-blue-700/20">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-6 w-6"><path d="M3 5.5A2.5 2.5 0 015.5 3H12v17H5.5A2.5 2.5 0 013 17.5v-12z" strokeLinejoin="round" /><path d="M21 5.5A2.5 2.5 0 0018.5 3H12v17h6.5a2.5 2.5 0 002.5-2.5v-12z" strokeLinejoin="round" /><path d="M7 7h2.5M7 10h2.5M15 7h2.5M15 10h2.5" strokeLinecap="round" /></svg>
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-md shadow-primary/20">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-6 w-6">
+                <path d="M3 5.5A2.5 2.5 0 015.5 3H12v17H5.5A2.5 2.5 0 013 17.5v-12z" strokeLinejoin="round" />
+                <path d="M21 5.5A2.5 2.5 0 0018.5 3H12v17h6.5a2.5 2.5 0 002.5-2.5v-12z" strokeLinejoin="round" />
+                <path d="M7 7h2.5M7 10h2.5M15 7h2.5M15 10h2.5" strokeLinecap="round" />
+              </svg>
             </div>
-            <span className="text-lg font-bold tracking-tight text-slate-900">
+            <span className="text-lg font-bold tracking-tight text-foreground">
               StudyBaazi
             </span>
           </div>
 
           <div className="mb-7">
-            <p className="mb-3 text-sm font-semibold text-blue-600">
+            <p className="mb-3 text-sm font-semibold text-primary">
               {mode === 'login'
                 ? 'WELCOME BACK'
                 : mode === 'signup'
@@ -270,11 +278,11 @@ export function AuthForm({ mode }: { mode: Mode }) {
                   : 'ACCOUNT RECOVERY'}
             </p>
 
-            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
+            <h1 className="text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl">
               {title}
             </h1>
 
-            <p className="mt-3 text-sm leading-6 text-slate-500 sm:text-base">
+            <p className="mt-3 text-sm leading-6 text-muted-foreground sm:text-base">
               {subtitle}
             </p>
           </div>
@@ -282,7 +290,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
           <form onSubmit={onSubmit} className="space-y-5">
             {mode === 'signup' && (
               <div className="space-y-2">
-                <Label htmlFor="fullName" className="text-sm font-medium text-slate-700">
+                <Label htmlFor="fullName" className="text-sm font-medium">
                   Full name
                 </Label>
                 <Input
@@ -293,13 +301,13 @@ export function AuthForm({ mode }: { mode: Mode }) {
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  className="h-12 rounded-xl border-slate-200 bg-slate-50/50 px-4 focus-visible:ring-blue-500"
+                  className="h-12 rounded-xl bg-muted/40 px-4"
                 />
               </div>
             )}
 
             <div className="space-y-2">
-              <Label htmlFor="email" className="text-sm font-medium text-slate-700">
+              <Label htmlFor="email" className="text-sm font-medium">
                 Email address
               </Label>
               <Input
@@ -310,21 +318,21 @@ export function AuthForm({ mode }: { mode: Mode }) {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="h-12 rounded-xl border-slate-200 bg-slate-50/50 px-4 focus-visible:ring-blue-500"
+                className="h-12 rounded-xl bg-muted/40 px-4"
               />
             </div>
 
             {mode !== 'reset' && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <Label htmlFor="password" className="text-sm font-medium text-slate-700">
+                  <Label htmlFor="password" className="text-sm font-medium">
                     Password
                   </Label>
 
                   {mode === 'login' && (
                     <Link
                       href="/reset-password"
-                      className="text-sm font-medium text-blue-600 transition hover:text-blue-700"
+                      className="text-sm font-medium text-primary transition hover:text-primary/80"
                     >
                       Forgot password?
                     </Link>
@@ -341,14 +349,14 @@ export function AuthForm({ mode }: { mode: Mode }) {
                     minLength={mode === 'signup' ? 6 : undefined}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="h-12 rounded-xl border-slate-200 bg-slate-50/50 px-4 pr-12 focus-visible:ring-blue-500"
+                    className="h-12 rounded-xl bg-muted/40 px-4 pr-12"
                   />
 
                   <button
                     type="button"
                     onClick={() => setShowPassword((value) => !value)}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition hover:text-slate-700"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition hover:text-foreground"
                   >
                     <EyeIcon visible={showPassword} />
                   </button>
@@ -360,20 +368,22 @@ export function AuthForm({ mode }: { mode: Mode }) {
                       {[1, 2, 3, 4, 5].map((level) => (
                         <div
                           key={level}
-                          className={`h-1 flex-1 rounded-full ${
+                          className={cn(
+                            'h-1 flex-1 rounded-full',
                             passwordStrength >= level
                               ? passwordStrength <= 2
-                                ? 'bg-red-400'
+                                ? 'bg-destructive'
                                 : passwordStrength <= 3
-                                  ? 'bg-amber-400'
-                                  : 'bg-green-500'
-                              : 'bg-slate-200'
-                          }`}
+                                  ? 'bg-warning'
+                                  : 'bg-success'
+                              : 'bg-muted',
+                          )}
                         />
                       ))}
                     </div>
-                    <p className="text-xs text-slate-500">
-                      Password strength: <span className="font-medium text-slate-700">{strengthLabel}</span>
+                    <p className="text-xs text-muted-foreground">
+                      Password strength:{' '}
+                      <span className="font-medium text-foreground">{strengthLabel}</span>
                     </p>
                   </div>
                 )}
@@ -382,7 +392,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
 
             {mode === 'signup' && (
               <div className="space-y-2">
-                <Label htmlFor="confirmPassword" className="text-sm font-medium text-slate-700">
+                <Label htmlFor="confirmPassword" className="text-sm font-medium">
                   Confirm password
                 </Label>
 
@@ -395,14 +405,14 @@ export function AuthForm({ mode }: { mode: Mode }) {
                     required
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="h-12 rounded-xl border-slate-200 bg-slate-50/50 px-4 pr-12 focus-visible:ring-blue-500"
+                    className="h-12 rounded-xl bg-muted/40 px-4 pr-12"
                   />
 
                   <button
                     type="button"
                     onClick={() => setShowConfirmPassword((value) => !value)}
                     aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition hover:text-slate-700"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition hover:text-foreground"
                   >
                     <EyeIcon visible={showConfirmPassword} />
                   </button>
@@ -413,7 +423,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
             {error && (
               <div
                 role="alert"
-                className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+                className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
               >
                 {error}
               </div>
@@ -422,7 +432,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
             {message && (
               <div
                 role="status"
-                className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm leading-6 text-green-700"
+                className="rounded-xl border border-success/30 bg-success/10 px-4 py-3 text-sm leading-6 text-success"
               >
                 {message}
               </div>
@@ -431,10 +441,10 @@ export function AuthForm({ mode }: { mode: Mode }) {
             <Button
               type="submit"
               disabled={busy}
-              className="h-12 w-full rounded-xl bg-blue-600 text-sm font-semibold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+              className="h-12 w-full rounded-xl bg-primary text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/20 transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {busy
-                ? 'Please wait...'
+                ? 'Please wait…'
                 : mode === 'login'
                   ? 'Sign in'
                   : mode === 'signup'
@@ -448,11 +458,11 @@ export function AuthForm({ mode }: { mode: Mode }) {
             </Button>
           </form>
 
-          <div className="mt-8 text-center text-sm text-slate-500">
+          <div className="mt-8 text-center text-sm text-muted-foreground">
             {mode === 'login' && (
               <>
-                Don't have an account?{' '}
-                <Link href="/signup" className="font-semibold text-blue-600 hover:text-blue-700">
+                Don&apos;t have an account?{' '}
+                <Link href="/signup" className="font-semibold text-primary hover:text-primary/80">
                   Create account
                 </Link>
               </>
@@ -461,7 +471,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
             {mode === 'signup' && (
               <>
                 Already have an account?{' '}
-                <Link href="/login" className="font-semibold text-blue-600 hover:text-blue-700">
+                <Link href="/login" className="font-semibold text-primary hover:text-primary/80">
                   Sign in
                 </Link>
               </>
@@ -470,14 +480,14 @@ export function AuthForm({ mode }: { mode: Mode }) {
             {mode === 'reset' && (
               <>
                 Remember your password?{' '}
-                <Link href="/login" className="font-semibold text-blue-600 hover:text-blue-700">
+                <Link href="/login" className="font-semibold text-primary hover:text-primary/80">
                   Back to login
                 </Link>
               </>
             )}
           </div>
 
-          <p className="mt-12 text-center text-xs text-slate-400">
+          <p className="mt-12 text-center text-xs text-muted-foreground/70">
             © {new Date().getFullYear()} StudyBaazi. All rights reserved.
           </p>
         </div>
