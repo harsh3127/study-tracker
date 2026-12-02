@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils/cn';
 
-type Mode = 'login' | 'signup' | 'reset';
+type Mode = 'login' | 'signup' | 'reset' | 'update';
 
 function EyeIcon({ visible }: { visible: boolean }) {
   return visible ? (
@@ -52,6 +52,9 @@ function getFriendlyError(error: unknown) {
   if (/password should be at least/i.test(message)) {
     return 'Your password is too short. Please choose a stronger password.';
   }
+  if (/expired|invalid.*token|otp_expired|session.*missing|auth session missing/i.test(message)) {
+    return 'Your password reset link is invalid or has expired. Please request a new one.';
+  }
   if (/rate limit/i.test(message)) {
     return 'Too many attempts. Please wait a moment and try again.';
   }
@@ -84,6 +87,8 @@ export function AuthForm({ mode }: { mode: Mode }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sessionReady, setSessionReady] = useState(mode !== 'update');
+  const [recoveryUpdated, setRecoveryUpdated] = useState(false);
 
   const passwordStrength = useMemo(() => {
     if (!password) return 0;
@@ -105,8 +110,64 @@ export function AuthForm({ mode }: { mode: Mode }) {
           ? 'Good'
           : 'Strong';
 
+  useEffect(() => {
+    if (mode !== 'update') {
+      setSessionReady(true);
+      return;
+    }
+
+    let active = true;
+    const supabase = createClient();
+
+    const callbackError = search.get('error_description') || search.get('error');
+    if (callbackError) {
+      setError(getFriendlyError(new Error(callbackError)));
+      setSessionReady(false);
+      return;
+    }
+
+    async function verifySession() {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (!active || recoveryUpdated) return;
+
+      if (sessionError || !session) {
+        setSessionReady(false);
+        setError('Your reset link is invalid, expired, or missing an active session. Please request a new reset link.');
+        return;
+      }
+
+      setError(null);
+      setSessionReady(true);
+    }
+
+    verifySession();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active || recoveryUpdated) return;
+      if (event === 'PASSWORD_RECOVERY' || event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+        if (session) {
+          setError(null);
+          setSessionReady(true);
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [mode, search, recoveryUpdated]);
+
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+
+    if (busy) return;
 
     setError(null);
     setMessage(null);
@@ -128,25 +189,36 @@ export function AuthForm({ mode }: { mode: Mode }) {
       }
     }
 
+    if (mode === 'update') {
+      if (!sessionReady) {
+        setError('No valid recovery session found. Please request a new password reset link.');
+        return;
+      }
+      if (password.length < 6) {
+        setError('Password must contain at least 6 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+    }
+
     setBusy(true);
     const supabase = createClient();
 
     try {
       if (mode === 'login') {
-        const { error } = await supabase.auth.signInWithPassword({
+        const { error: signInError } = await supabase.auth.signInWithPassword({
           email: normalizedEmail,
           password,
         });
 
-        if (error) throw error;
+        if (signInError) throw signInError;
 
-        // Navigate to the destination. No router.refresh() here — the (app)
-        // layout will re-render server-side with the new auth cookie on
-        // navigation, so there's no flicker of the auth form during the
-        // transition.
         router.replace(redirectTo);
       } else if (mode === 'signup') {
-        const { error } = await supabase.auth.signUp({
+        const { error: signUpError } = await supabase.auth.signUp({
           email: normalizedEmail,
           password,
           options: {
@@ -155,31 +227,50 @@ export function AuthForm({ mode }: { mode: Mode }) {
           },
         });
 
-        if (error) throw error;
+        if (signUpError) throw signUpError;
 
         setMessage('Account created! Please check your email to verify your account.');
         setPassword('');
         setConfirmPassword('');
         setBusy(false);
-      } else {
-        const { error } = await supabase.auth.resetPasswordForEmail(
+      } else if (mode === 'reset') {
+        const { error: resetError } = await supabase.auth.resetPasswordForEmail(
           normalizedEmail,
           {
-            redirectTo: `${window.location.origin}/auth/callback?next=/profile`,
+            redirectTo: `${window.location.origin}/auth/callback?next=/update-password`,
           },
         );
 
-        if (error) throw error;
+        if (resetError) throw resetError;
 
         setMessage('Password reset link sent. Please check your inbox.');
         setBusy(false);
+      } else {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
+        if (!session) {
+          throw new Error('Auth session missing');
+        }
+
+        const { error: updateError } = await supabase.auth.updateUser({
+          password,
+        });
+
+        if (updateError) throw updateError;
+
+        setRecoveryUpdated(true);
+        setPassword('');
+        setConfirmPassword('');
+        await supabase.auth.signOut();
+        setMessage('Password updated successfully. Redirecting to login...');
+        router.replace('/login');
       }
     } catch (err) {
       setError(getFriendlyError(err));
       setBusy(false);
     }
-    // Note: for login we don't call setBusy(false) — we're navigating away
-    // and want the button to stay in its loading state until unmount.
   }
 
   const title =
@@ -187,14 +278,39 @@ export function AuthForm({ mode }: { mode: Mode }) {
       ? 'Welcome back'
       : mode === 'signup'
         ? 'Create your account'
-        : 'Reset your password';
+        : mode === 'reset'
+          ? 'Reset your password'
+          : 'Set a new password';
 
   const subtitle =
     mode === 'login'
       ? 'Sign in to continue your learning journey.'
       : mode === 'signup'
         ? 'Create an account and start planning smarter.'
-        : 'Enter your email and we will send you a reset link.';
+        : mode === 'reset'
+          ? 'Enter your email and we will send you a reset link.'
+          : 'Choose a new password for your account.';
+
+  const eyebrow =
+    mode === 'login'
+      ? 'WELCOME BACK'
+      : mode === 'signup'
+        ? 'GET STARTED'
+        : mode === 'reset'
+          ? 'ACCOUNT RECOVERY'
+          : 'NEW PASSWORD';
+
+  const submitLabel =
+    mode === 'login'
+      ? 'Sign in'
+      : mode === 'signup'
+        ? 'Create account'
+        : mode === 'reset'
+          ? 'Send reset link'
+          : 'Update password';
+
+  const showPasswordStrength = mode === 'signup' || mode === 'update';
+  const showConfirmField = mode === 'signup' || mode === 'update';
 
   return (
     <main className="min-h-screen bg-muted/30 lg:grid lg:grid-cols-2">
@@ -271,11 +387,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
 
           <div className="mb-7">
             <p className="mb-3 text-sm font-semibold text-primary">
-              {mode === 'login'
-                ? 'WELCOME BACK'
-                : mode === 'signup'
-                  ? 'GET STARTED'
-                  : 'ACCOUNT RECOVERY'}
+              {eyebrow}
             </p>
 
             <h1 className="text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl">
@@ -306,27 +418,29 @@ export function AuthForm({ mode }: { mode: Mode }) {
               </div>
             )}
 
-            <div className="space-y-2">
-              <Label htmlFor="email" className="text-sm font-medium">
-                Email address
-              </Label>
-              <Input
-                id="email"
-                type="email"
-                autoComplete="email"
-                placeholder="you@example.com"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="h-12 rounded-xl bg-muted/40 px-4"
-              />
-            </div>
+            {(mode === 'login' || mode === 'signup' || mode === 'reset') && (
+              <div className="space-y-2">
+                <Label htmlFor="email" className="text-sm font-medium">
+                  Email address
+                </Label>
+                <Input
+                  id="email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="h-12 rounded-xl bg-muted/40 px-4"
+                />
+              </div>
+            )}
 
             {mode !== 'reset' && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <Label htmlFor="password" className="text-sm font-medium">
-                    Password
+                    {mode === 'update' ? 'New password' : 'Password'}
                   </Label>
 
                   {mode === 'login' && (
@@ -344,9 +458,10 @@ export function AuthForm({ mode }: { mode: Mode }) {
                     id="password"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                    placeholder="Enter your password"
+                    placeholder={mode === 'update' ? 'Enter new password' : 'Enter your password'}
                     required
-                    minLength={mode === 'signup' ? 6 : undefined}
+                    minLength={mode === 'signup' || mode === 'update' ? 6 : undefined}
+                    disabled={mode === 'update' && !sessionReady}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="h-12 rounded-xl bg-muted/40 px-4 pr-12"
@@ -362,7 +477,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
                   </button>
                 </div>
 
-                {mode === 'signup' && password.length > 0 && (
+                {showPasswordStrength && password.length > 0 && (
                   <div className="space-y-2 pt-1">
                     <div className="flex gap-1.5">
                       {[1, 2, 3, 4, 5].map((level) => (
@@ -390,10 +505,10 @@ export function AuthForm({ mode }: { mode: Mode }) {
               </div>
             )}
 
-            {mode === 'signup' && (
+            {showConfirmField && (
               <div className="space-y-2">
                 <Label htmlFor="confirmPassword" className="text-sm font-medium">
-                  Confirm password
+                  {mode === 'update' ? 'Confirm new password' : 'Confirm password'}
                 </Label>
 
                 <div className="relative">
@@ -401,8 +516,9 @@ export function AuthForm({ mode }: { mode: Mode }) {
                     id="confirmPassword"
                     type={showConfirmPassword ? 'text' : 'password'}
                     autoComplete="new-password"
-                    placeholder="Re-enter your password"
+                    placeholder={mode === 'update' ? 'Re-enter new password' : 'Re-enter your password'}
                     required
+                    disabled={mode === 'update' && !sessionReady}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     className="h-12 rounded-xl bg-muted/40 px-4 pr-12"
@@ -440,16 +556,10 @@ export function AuthForm({ mode }: { mode: Mode }) {
 
             <Button
               type="submit"
-              disabled={busy}
+              disabled={busy || (mode === 'update' && !sessionReady)}
               className="h-12 w-full rounded-xl bg-primary text-sm font-semibold text-primary-foreground shadow-lg shadow-primary/20 transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {busy
-                ? 'Please wait…'
-                : mode === 'login'
-                  ? 'Sign in'
-                  : mode === 'signup'
-                    ? 'Create account'
-                    : 'Send reset link'}
+              {busy ? 'Please wait…' : submitLabel}
               {!busy && (
                 <span className="ml-2" aria-hidden="true">
                   →
@@ -477,7 +587,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
               </>
             )}
 
-            {mode === 'reset' && (
+            {(mode === 'reset' || mode === 'update') && (
               <>
                 Remember your password?{' '}
                 <Link href="/login" className="font-semibold text-primary hover:text-primary/80">
