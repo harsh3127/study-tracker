@@ -4,6 +4,8 @@ import { AppShell } from '@/components/layout/app-shell';
 
 export const dynamic = 'force-dynamic';
 
+type ProfileRow = { full_name: string | null; timezone: string | null };
+
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createSupabaseServerClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -13,7 +15,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     .from('profiles')
     .select('full_name, timezone')
     .eq('id', user.id)
-    .single();
+    .single<ProfileRow>();
 
   return (
     <AppShell userEmail={user.email ?? ''} userName={profile?.full_name ?? ''}>
