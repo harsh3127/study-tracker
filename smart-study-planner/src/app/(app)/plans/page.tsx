@@ -1,17 +1,18 @@
+import { getSession } from '@/lib/auth/session';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { MyPlansList } from '@/components/plans/my-plans-list';
 
-
+export const dynamic = 'force-dynamic';
 
 export default async function MyPlansPage({
   searchParams,
 }: {
   searchParams: Promise<{ status?: string }>;
 }) {
-  const { status } = await searchParams;
+  const [{ status }, session] = await Promise.all([searchParams, getSession()]);
+  if (!session.user) return null;
+
   const supabase = await createSupabaseServerClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
 
   const { data: plans } = await supabase
     .from('plan_progress')

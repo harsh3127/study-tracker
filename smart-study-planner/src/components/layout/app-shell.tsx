@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   LayoutDashboard, PlusSquare, ListChecks, CheckSquare,
@@ -9,7 +8,8 @@ import {
 import { cn } from '@/lib/utils/cn';
 import { createClient } from '@/lib/supabase/client';
 import { Button } from '@/components/ui/button';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { PrefetchLink } from './prefetch-on-hover';
 
 const nav = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -20,7 +20,6 @@ const nav = [
   { href: '/profile', label: 'Profile', icon: User },
 ];
 
-// Only show these 5 in mobile bottom nav (Profile goes in header)
 const mobileNav = nav.filter((item) => item.href !== '/profile');
 
 function BrandLogo({ size = 'md' }: { size?: 'sm' | 'md' }) {
@@ -54,6 +53,10 @@ export function AppShell({
   const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
+
   async function logout() {
     const supabase = createClient();
     await supabase.auth.signOut();
@@ -69,14 +72,14 @@ export function AppShell({
       {/* ===== Desktop sidebar ===== */}
       <aside className="hidden lg:flex fixed inset-y-0 left-0 z-30 w-64 flex-col border-r bg-card">
         <div className="p-6 border-b">
-          <Link href="/dashboard">
+          <PrefetchLink href="/dashboard">
             <BrandLogo size="md" />
-          </Link>
+          </PrefetchLink>
         </div>
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {nav.map(({ href, label, icon: Icon }) => (
-            <Link
+            <PrefetchLink
               key={href}
               href={href}
               className={cn(
@@ -88,7 +91,7 @@ export function AppShell({
             >
               <Icon className="h-4 w-4 shrink-0" />
               {label}
-            </Link>
+            </PrefetchLink>
           ))}
         </nav>
 
@@ -105,11 +108,11 @@ export function AppShell({
 
       {/* ===== Mobile top header ===== */}
       <header className="lg:hidden sticky top-0 z-40 flex items-center justify-between border-b bg-card px-4 py-3">
-        <Link href="/dashboard">
+        <PrefetchLink href="/dashboard">
           <BrandLogo size="sm" />
-        </Link>
+        </PrefetchLink>
         <div className="flex items-center gap-1">
-          <Link
+          <PrefetchLink
             href="/profile"
             className={cn(
               'p-2 rounded-md',
@@ -117,7 +120,7 @@ export function AppShell({
             )}
           >
             <User className="h-5 w-5" />
-          </Link>
+          </PrefetchLink>
           <button
             onClick={() => setMobileMenuOpen((v) => !v)}
             className="p-2 rounded-md text-muted-foreground"
@@ -133,10 +136,10 @@ export function AppShell({
         <div className="lg:hidden fixed inset-0 z-30 top-[57px] bg-background/95 backdrop-blur-sm">
           <nav className="p-4 space-y-1">
             {nav.map(({ href, label, icon: Icon }) => (
-              <Link
+              <PrefetchLink
                 key={href}
                 href={href}
-                onClick={() => setMobileMenuOpen(false)}
+                onMouseEnter={() => setMobileMenuOpen(false)}
                 className={cn(
                   'flex items-center gap-3 rounded-md px-3 py-3 text-sm transition-colors',
                   isActive(href)
@@ -146,19 +149,14 @@ export function AppShell({
               >
                 <Icon className="h-5 w-5 shrink-0" />
                 {label}
-              </Link>
+              </PrefetchLink>
             ))}
             <div className="pt-4 mt-4 border-t">
               <div className="px-3 mb-3">
                 <div className="text-sm font-medium truncate">{userName || 'Student'}</div>
                 <div className="text-xs text-muted-foreground truncate">{userEmail}</div>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="w-full justify-start"
-                onClick={logout}
-              >
+              <Button variant="ghost" size="sm" className="w-full justify-start" onClick={logout}>
                 <LogOut className="h-4 w-4 mr-2" /> Log out
               </Button>
             </div>
@@ -166,11 +164,11 @@ export function AppShell({
         </div>
       )}
 
-      {/* ===== Mobile bottom nav (5 items only) ===== */}
+      {/* ===== Mobile bottom nav ===== */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t bg-card safe-area-pb">
         <div className="grid grid-cols-5">
           {mobileNav.map(({ href, label, icon: Icon }) => (
-            <Link
+            <PrefetchLink
               key={href}
               href={href}
               className={cn(
@@ -182,7 +180,7 @@ export function AppShell({
               <span className="leading-none truncate max-w-full px-1">
                 {label.split(' ')[0]}
               </span>
-            </Link>
+            </PrefetchLink>
           ))}
         </div>
       </nav>
